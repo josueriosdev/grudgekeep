@@ -1,0 +1,22 @@
+[project]
+name = "grudgekeep"
+version = "0.1.0"
+description = "Saves agent failures as safe replayable tests and flags them when the rules change"
+readme = "README.md"
+authors = [
+    { name = "josueriosdev", email = "288741528+josueriosdev@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+grudgekeep = "grudgekeep.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
