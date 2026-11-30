@@ -11,6 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = [
     "cbor2>=6.3.0",
+    "opentelemetry-sdk>=1.45.2",
     "rfc8785>=0.1.4",
 ]
 
