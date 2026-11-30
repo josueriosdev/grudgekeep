@@ -9,7 +9,10 @@ authors = [
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = []
+dependencies = [
+    "cbor2>=6.3.0",
+    "rfc8785>=0.1.4",
+]
 
 [project.scripts]
 grudgekeep = "grudgekeep.cli:main"
@@ -21,4 +24,11 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
