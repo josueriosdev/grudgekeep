@@ -1,10 +1,9 @@
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
 from jaeger_runner import VERSION, find_binary
-from support import real_claims
+from support import real_claims, wait_for_trace
 
 from grudgekeep.core.types import CheckRequest
 from grudgekeep.telemetry.exporter import (
@@ -16,17 +15,6 @@ from grudgekeep.telemetry.exporter import (
     traced_check,
 )
 from grudgekeep.telemetry.source import JaegerSource, TraceNotFound
-
-
-def _wait_for(source, trace_id, seconds=10):
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            return source.get_trace(trace_id)
-        except TraceNotFound:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.2)
 
 
 @pytest.fixture
@@ -48,7 +36,7 @@ def exported(jaeger, client_q3, store_q3, work_root, key):
 
 def test_a_span_reads_back_from_jaeger_equal_to_the_local_one(exported):
     source, local, _ = exported
-    [remote] = _wait_for(source, local["trace_id"])
+    [remote] = wait_for_trace(source, local["trace_id"])
     assert remote["name"] == SPAN_NAME
     assert remote["span_id"] == local["span_id"]
     assert remote["schema_url"] == SCHEMA_URL
@@ -85,7 +73,7 @@ def test_a_passing_span_with_no_findings_reads_back_equal(
     provider.shutdown()
     [local] = read_spans(path)
     assert local["attributes"]["medverify.finding_codes"] == []
-    [remote] = _wait_for(JaegerSource(base), local["trace_id"])
+    [remote] = wait_for_trace(JaegerSource(base), local["trace_id"])
     assert remote["attributes"] == local["attributes"]
 
 

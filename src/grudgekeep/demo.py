@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from grudgekeep.agents import buggy_agent, fixed_agent
-from grudgekeep.core.client import Client
 from grudgekeep.core.daemon import Daemon, MedverifyBuild
-from grudgekeep.core.receipts import ReceiptStore, ReceiptVerifier
+from grudgekeep.core.receipts import ReceiptStore
+from grudgekeep.core.session import connect
 from grudgekeep.core.types import CheckRequest
 from grudgekeep.freshness.outcomes import Outcome, assess
 from grudgekeep.incidents.minimize import load_or_create_key
@@ -31,8 +31,7 @@ class Step:
 def _connect(
     build: MedverifyBuild, daemon: Daemon, tracer, key: bytes
 ) -> tuple[Check, ReceiptStore]:
-    client = Client(daemon.base_url, daemon.token)
-    store = ReceiptStore(daemon.audit_dir, ReceiptVerifier(build.cli, daemon.public_key_path))
+    client, store = connect(build, daemon)
     return (lambda request: traced_check(tracer, client, request, store.load, key)), store
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -13,6 +14,7 @@ from grudgekeep.core.types import CheckRequest, CheckResult, Claim, NcciLine, Re
 from grudgekeep.incidents.minimize import minimize_claims
 
 FORMAT = "grudgekeep.bundle/v1"
+BUNDLE_ID = re.compile(r"[0-9a-f]+")
 
 Check = Callable[[CheckRequest], tuple[CheckResult, Receipt]]
 
@@ -94,6 +96,9 @@ class Bundle:
         )
         if not has_lines(recorded):
             raise BundleError("bundle has no recorded agent output")
+        _check_id(data["id"])
+        if not isinstance(data["promoted"], bool):
+            raise BundleError(f"promoted must be true or false, got {data['promoted']!r}")
         return cls(
             id=data["id"],
             label=data["label"],
@@ -103,6 +108,11 @@ class Bundle:
             baseline=Baseline(**data["baseline"]),
             promoted=data["promoted"],
         )
+
+
+def _check_id(bundle_id: object) -> None:
+    if not isinstance(bundle_id, str) or not BUNDLE_ID.fullmatch(bundle_id):
+        raise BundleError(f"bundle id must be lowercase hex characters, got {bundle_id!r}")
 
 
 def _expectation(data: dict[str, Any]) -> Expectation:
@@ -140,6 +150,7 @@ def promote(bundle: Bundle, expected: Expectation | None = None) -> Bundle:
 
 
 def save(bundle: Bundle, directory: Path) -> Path:
+    _check_id(bundle.id)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{bundle.id}.json"

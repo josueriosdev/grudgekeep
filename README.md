@@ -9,14 +9,14 @@ Saves an AI agent's failures as safe, replayable tests. Flags a test when the ru
 3. A failure is saved as a test. Patient, provider and claim ids are swapped for fake ones, and the verdict stays the same.
 4. Later you replay the test against a live daemon.
 
-A replay ends in one of four outcomes:
+A replay ends in one of four outcomes (below). `grudgekeep replay` can report the first three. Agent regression needs an agent to run, so it comes from the `retest` function in code.
 
 | Outcome | Meaning |
 |---|---|
-| pass | The agent now gets the expected verdict. |
-| agent regression | The agent still fails the test. |
+| pass | The test still holds: same input, same rules, same verdict. For a retest, the agent now gets the expected verdict. |
 | stale fixture | The rules changed (for example a new quarter), so the test is out of date. |
 | verifier changed | The daemon build changed, so the verdict can't be compared. |
+| agent regression | A retest of an agent still fails the test. |
 
 ## Setup
 
@@ -47,13 +47,29 @@ uv run grudgekeep demo --otlp-endpoint http://localhost:4318/v1/traces
 uv run grudgekeep import <trace-id> --jaeger http://localhost:16686
 ```
 
-The first command prints the trace id of the buggy check. The saved test is not promoted until a person approves it.
+The first command prints the trace id of the buggy check. The saved test is not promoted until a person approves it (see below).
 
 How it stays safe:
 
 - Each span carries the claim with fake ids, plus a hash of it.
 - Import refuses a cut claim, real (non-fake) ids, a changed quarter or verdict, and a bad trace id.
 - The hash catches cutting and corruption. It does not stop a forged span.
+
+## Saved tests
+
+Tests live in `.grudgekeep/bundles` by default. Every command takes `--bundles-dir` to use another folder.
+
+```sh
+uv run grudgekeep list
+uv run grudgekeep promote <id>
+uv run grudgekeep replay
+```
+
+- `list` shows each test, whether it is promoted, its quarter and what it saw.
+- `promote` approves a test. The id can be the first few characters. Only a person should run it.
+- `replay` re-sends each promoted test to a live daemon and prints one outcome per test. Add an id to replay one test, or `--quarter 2026q4` to try other rules.
+- `replay` exits 0 only if every test passes, so it works in scripts. It fails if no test is promoted.
+- Tests that are not promoted are never replayed.
 
 ## Tests
 
