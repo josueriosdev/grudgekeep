@@ -124,6 +124,19 @@ class CheckRequest:
             },
         )
 
+    def claims(self) -> tuple[Claim, ...]:
+        names = [entry["claim"] for entry in self.bindings["ncci_claims"]]
+        return tuple(
+            Claim(
+                name=name,
+                lines=tuple(
+                    NcciLine(**{**line, "modifiers": tuple(line["modifiers"])})
+                    for line in raw["lines"]
+                ),
+            )
+            for name, raw in zip(names, self.candidate["ncci"]["claims"], strict=True)
+        )
+
     def to_body(self) -> dict[str, Any]:
         return copy.deepcopy(
             {
