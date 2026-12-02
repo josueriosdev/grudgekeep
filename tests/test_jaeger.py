@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from jaeger_runner import VERSION, find_binary
-from support import real_claims, wait_for_trace
+from support import real_claims
 
 from grudgekeep.core.types import CheckRequest
 from grudgekeep.telemetry.exporter import (
@@ -14,7 +14,7 @@ from grudgekeep.telemetry.exporter import (
     read_spans,
     traced_check,
 )
-from grudgekeep.telemetry.source import JaegerSource, TraceNotFound
+from grudgekeep.telemetry.source import JaegerSource, TraceNotFound, wait_for_trace
 
 
 @pytest.fixture

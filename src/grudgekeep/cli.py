@@ -8,20 +8,28 @@ from pathlib import Path
 from typing import NamedTuple
 
 from grudgekeep.core.client import ClientError
-from grudgekeep.core.daemon import Daemon, DaemonError, MedverifyBuild, locate_medverify
+from grudgekeep.core.daemon import (
+    QUARTERS,
+    Daemon,
+    DaemonError,
+    MedverifyBuild,
+    locate_medverify,
+)
 from grudgekeep.core.receipts import ReceiptError
 from grudgekeep.core.session import connect
 from grudgekeep.core.types import CheckRequest, CheckResult, Receipt
 from grudgekeep.demo import run_demo
 from grudgekeep.freshness.outcomes import Outcome, assess
+from grudgekeep.preflight import blockers, run_checks
 from grudgekeep.replay.bundle import Bundle, BundleError, Check, save
 from grudgekeep.replay.importer import ImportRefused, Incident, build_bundle, load_incident
 from grudgekeep.replay.library import find, load_all
 from grudgekeep.replay.runner import ReplayError, reproduce
 from grudgekeep.telemetry.source import JaegerSource, TraceSourceError
 
-QUARTERS = ("2026q3", "2026q4")
 DEFAULT_BUNDLES = Path(".grudgekeep") / "bundles"
+JAEGER_URL = "http://localhost:16686"
+OTLP_URL = "http://localhost:4318/v1/traces"
 
 
 class SetupError(RuntimeError):
@@ -37,21 +45,23 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="grudgekeep")
     commands = parser.add_subparsers(dest="command")
 
-    def add(name: str, help_text: str, *, daemon: bool, bundles: bool = True):
+    def add(name: str, help_text: str, *, checkout: bool, bundles: bool = True):
         sub = commands.add_parser(name, help=help_text)
         if bundles:
             sub.add_argument("--bundles-dir", type=Path, default=DEFAULT_BUNDLES)
-        if daemon:
+        if checkout:
             sub.add_argument("--medverify-dir", type=Path, help="built medverify-fhir checkout")
         return sub
 
     demo = add(
-        "demo", "run the whole loop against a local MedVerify daemon", daemon=True, bundles=False
+        "demo", "run the whole loop against a local MedVerify daemon", checkout=True, bundles=False
     )
     demo.add_argument("--work-dir", type=Path, default=Path(".grudgekeep") / "demo")
-    demo.add_argument("--otlp-endpoint", help="also send spans to this OTLP/HTTP traces URL")
+    demo.add_argument("--jaeger", default=JAEGER_URL, help="Jaeger query URL, used if reachable")
+    demo.add_argument("--otlp-endpoint", default=OTLP_URL, help="where spans go when Jaeger is up")
+    demo.add_argument("--no-jaeger", action="store_true", help="do not look for Jaeger")
 
-    imp = add("import", "turn a trace in Jaeger into a saved test", daemon=True)
+    imp = add("import", "turn a trace in Jaeger into a saved test", checkout=True)
     imp.add_argument("trace_id")
     imp.add_argument(
         "--jaeger", required=True, help="Jaeger query URL, e.g. http://localhost:16686"
@@ -59,12 +69,17 @@ def _parser() -> argparse.ArgumentParser:
     imp.add_argument("--label", default="imported")
     imp.add_argument("--work-dir", type=Path, default=Path(".grudgekeep") / "import")
 
-    add("list", "show the saved tests", daemon=False)
+    doctor = add(
+        "doctor", "check that everything the demo needs is in place", checkout=True, bundles=False
+    )
+    doctor.add_argument("--jaeger", default=JAEGER_URL, help="Jaeger query URL to look for")
 
-    promote = add("promote", "approve a saved test so it can be replayed", daemon=False)
+    add("list", "show the saved tests", checkout=False)
+
+    promote = add("promote", "approve a saved test so it can be replayed", checkout=False)
     promote.add_argument("test_id", help="a test id, or the start of one")
 
-    replay = add("replay", "check that saved tests still hold on a live daemon", daemon=True)
+    replay = add("replay", "check that saved tests still hold on a live daemon", checkout=True)
     replay.add_argument("test_id", nargs="?", help="one test id; default is every promoted test")
     replay.add_argument("--quarter", help=f"rules to replay on, one of {', '.join(QUARTERS)}")
     replay.add_argument("--work-dir", type=Path, default=Path(".grudgekeep") / "replay")
@@ -88,17 +103,22 @@ def _require_quarter(quarter: str) -> str:
 
 
 def _locate(args: argparse.Namespace) -> MedverifyBuild:
-    root = args.medverify_dir.resolve() if args.medverify_dir else locate_medverify()
-    if root is None:
-        raise SetupError("medverify-fhir not found; pass --medverify-dir")
-    build = MedverifyBuild(root)
-    if missing := build.missing(*QUARTERS):
-        raise SetupError("medverify-fhir is not built: " + ", ".join(map(str, missing)))
-    return build
+    root = args.medverify_dir.resolve() if args.medverify_dir else None
+    if failed := blockers(run_checks(root, None)):
+        raise SetupError("\n".join(check.render() for check in failed))
+    return MedverifyBuild(root or locate_medverify())
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    root = args.medverify_dir.resolve() if args.medverify_dir else None
+    checks = run_checks(root, args.jaeger)
+    print("\n".join(check.render() for check in checks))
+    return 2 if blockers(checks) else 0
 
 
 def _demo(build: MedverifyBuild, args: argparse.Namespace) -> int:
-    steps = run_demo(build, args.work_dir, otlp_endpoint=args.otlp_endpoint)
+    jaeger, otlp = (None, None) if args.no_jaeger else (args.jaeger, args.otlp_endpoint)
+    steps = run_demo(build, args.work_dir, otlp_endpoint=otlp, jaeger_url=jaeger)
     return 0 if all(s.ok for s in steps) else 1
 
 
@@ -175,7 +195,7 @@ def _replay(build: MedverifyBuild, args: argparse.Namespace) -> int:
     return 0 if all(passed) else 1
 
 
-OFFLINE = {"list": _list, "promote": _promote}
+NO_DAEMON = {"list": _list, "promote": _promote, "doctor": _doctor}
 NEEDS_DAEMON = {"demo": _demo, "import": _import, "replay": _replay}
 
 
@@ -186,8 +206,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help(sys.stderr)
         return 2
     try:
-        if args.command in OFFLINE:
-            return OFFLINE[args.command](args)
+        if args.command in NO_DAEMON:
+            return NO_DAEMON[args.command](args)
         return NEEDS_DAEMON[args.command](_locate(args), args)
     except SetupError as err:
         print(err, file=sys.stderr)
