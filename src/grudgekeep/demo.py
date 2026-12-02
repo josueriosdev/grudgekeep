@@ -17,7 +17,12 @@ from grudgekeep.replay.bundle import Check, capture, promote, save
 from grudgekeep.replay.importer import build_bundle, load_incident
 from grudgekeep.replay.runner import reproduce, retest
 from grudgekeep.telemetry.exporter import make_tracer, read_spans, traced_check
-from grudgekeep.telemetry.source import JaegerSource, TraceNotFound, wait_for_trace
+from grudgekeep.telemetry.source import (
+    JaegerSource,
+    TraceNotFound,
+    TraceSourceError,
+    wait_for_trace,
+)
 
 TRACE_WAIT_S = 10
 
@@ -100,6 +105,9 @@ def run_demo(
                 except TraceNotFound:
                     use_jaeger = False
                     why = f"trace did not reach jaeger in {TRACE_WAIT_S} s"
+                except TraceSourceError as err:
+                    use_jaeger = False
+                    why = f"jaeger stopped answering: {err}"
                 else:
                     bundle = build_bundle(load_incident(source, trace_id), check, label)
                     say(f"test source: jaeger trace {trace_id}")

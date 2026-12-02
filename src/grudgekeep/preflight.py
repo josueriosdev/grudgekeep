@@ -40,6 +40,8 @@ class Check:
 
 
 def jaeger_reachable(url: str, timeout: float = 1.0) -> bool:
+    if not url.startswith(("http://", "https://")):
+        return False
     try:
         urllib.request.urlopen(url, timeout=timeout).close()
     except (urllib.error.URLError, OSError, ValueError):
@@ -63,6 +65,9 @@ def _build_fix(root: Path) -> str:
 
 
 def _version(root: Path) -> Check:
+    if not (root / ".git").exists():
+        detail = f"cannot tell (not a git checkout); tested with {MEDVERIFY_TESTED}"
+        return Check("medverify-fhir version", False, detail, FIX_VERSION, False)
     try:
         head = subprocess.run(
             ["git", "-C", str(root), "rev-parse", "HEAD"],
@@ -108,8 +113,9 @@ def run_checks(
         Check("uv", uv is not None, uv or "not found (only for `uv run`)", FIX_UV, False),
     ]
     root = medverify_dir if medverify_dir is not None else locate_medverify()
-    if root is None:
-        checks.append(Check("medverify-fhir", False, "not found", FIX_CHECKOUT))
+    if root is None or not root.is_dir():
+        detail = "not found" if root is None else f"not found: {root}"
+        checks.append(Check("medverify-fhir", False, detail, FIX_CHECKOUT))
     elif not (root / "Cargo.toml").is_file():
         detail = f"not a medverify-fhir checkout (no Cargo.toml): {root}"
         checks.append(Check("medverify-fhir", False, detail, FIX_CHECKOUT))

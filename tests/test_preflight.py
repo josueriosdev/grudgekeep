@@ -73,7 +73,9 @@ def test_a_running_jaeger_is_ok(build, jaeger):
     assert preflight.jaeger_reachable(jaeger[0])
 
 
-@pytest.mark.parametrize("url", ["http://127.0.0.1:1", "not a url", ""])
+@pytest.mark.parametrize(
+    "url", ["http://127.0.0.1:1", "not a url", "", "file:///etc/hosts", "ftp://127.0.0.1/"]
+)
 def test_jaeger_reachable_is_false_for_a_bad_address(url):
     assert not preflight.jaeger_reachable(url)
 
@@ -141,3 +143,29 @@ def test_a_checkout_without_git_cannot_tell_its_version(tmp_path):
 def test_the_local_checkout_is_the_tested_commit(build):
     version = _by_name(run_checks(build.root, None))["medverify-fhir version"]
     assert version.ok, version.detail
+
+
+def test_a_folder_that_does_not_exist_is_not_found(tmp_path):
+    [found] = [c for c in run_checks(tmp_path / "nope", None) if c.name == "medverify-fhir"]
+    assert not found.ok and found.detail.startswith("not found")
+
+
+def test_a_checkout_inside_another_repo_does_not_borrow_its_commit(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _git(
+        tmp_path,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    )
+    inner = tmp_path / "medverify-fhir"
+    inner.mkdir()
+    (inner / "Cargo.toml").write_text("")
+    version = _by_name(run_checks(inner, None))["medverify-fhir version"]
+    assert "cannot tell" in version.detail

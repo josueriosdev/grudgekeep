@@ -98,7 +98,7 @@ def test_doctor_on_a_built_checkout_passes_and_calls_jaeger_optional(build, caps
     assert main(argv) == 0
     out = capsys.readouterr().out
     assert "FAIL" not in out
-    assert "optional" in out and "jaeger" in out
+    assert "warn jaeger: not reachable at http://127.0.0.1:1" in out
 
 
 def test_doctor_sees_a_running_jaeger(build, jaeger, capsys):
@@ -153,4 +153,35 @@ def test_the_demo_falls_back_when_the_trace_never_arrives(build, jaeger, work_ro
     )
     assert [s.name for s in steps if not s.ok] == []
     assert "test source: capture (trace did not reach jaeger in 1 s)" in lines
+    assert not any("trace id" in line for line in lines)
+
+
+def test_the_demo_falls_back_when_jaeger_stops_answering(build, work_root):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class HalfUp(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/" else 500)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), HalfUp)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    lines: list[str] = []
+    try:
+        steps = run_demo(
+            build,
+            work_root / "demo-half",
+            say=lines.append,
+            otlp_endpoint="http://127.0.0.1:1/v1/traces",
+            jaeger_url=f"http://127.0.0.1:{server.server_port}",
+        )
+    finally:
+        server.shutdown()
+    assert [s.name for s in steps if not s.ok] == []
+    assert any(line.startswith("test source: capture (jaeger stopped answering") for line in lines)
     assert not any("trace id" in line for line in lines)
