@@ -1,7 +1,7 @@
 import argparse
 
 import pytest
-from support import real_claims, wait_for_trace
+from support import real_claims
 
 from grudgekeep.cli import _save_import, main
 from grudgekeep.core.daemon import DaemonError
@@ -10,7 +10,7 @@ from grudgekeep.demo import run_demo
 from grudgekeep.replay.bundle import Expectation, load
 from grudgekeep.replay.importer import Incident
 from grudgekeep.telemetry.exporter import make_tracer, read_spans, traced_check
-from grudgekeep.telemetry.source import JaegerSource
+from grudgekeep.telemetry.source import JaegerSource, wait_for_trace
 
 
 def test_no_command_prints_help(capsys):
@@ -18,7 +18,13 @@ def test_no_command_prints_help(capsys):
     assert "demo" in capsys.readouterr().err
 
 
-def test_a_missing_checkout_is_a_setup_error(tmp_path, capsys):
+def test_a_folder_that_is_not_a_checkout_is_a_setup_error(tmp_path, capsys):
+    assert main(["demo", "--medverify-dir", str(tmp_path)]) == 2
+    assert "not a medverify-fhir checkout" in capsys.readouterr().err
+
+
+def test_an_unbuilt_checkout_is_a_setup_error(tmp_path, capsys):
+    (tmp_path / "Cargo.toml").write_text("")
     assert main(["demo", "--medverify-dir", str(tmp_path)]) == 2
     assert "not built" in capsys.readouterr().err
 
@@ -78,3 +84,73 @@ def test_import_refuses_a_quarter_it_has_no_daemon_for(build, tmp_path):
         _save_import(build, args, incident)
     assert not (tmp_path / "escape").exists()
     assert not (tmp_path / "w").exists()
+
+
+def test_doctor_on_an_unbuilt_checkout_lists_each_fix_and_exits_2(tmp_path, capsys):
+    (tmp_path / "Cargo.toml").write_text("")
+    assert main(["doctor", "--medverify-dir", str(tmp_path)]) == 2
+    out = capsys.readouterr().out
+    assert "FAIL" in out and "fix: build it as described in" in out
+
+
+def test_doctor_on_a_built_checkout_passes_and_calls_jaeger_optional(build, capsys):
+    argv = ["doctor", "--medverify-dir", str(build.root), "--jaeger", "http://127.0.0.1:1"]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "FAIL" not in out
+    assert "optional" in out and "jaeger" in out
+
+
+def test_doctor_sees_a_running_jaeger(build, jaeger, capsys):
+    argv = ["doctor", "--medverify-dir", str(build.root), "--jaeger", jaeger[0]]
+    assert main(argv) == 0
+    assert "ok   jaeger" in capsys.readouterr().out
+
+
+def test_the_demo_without_jaeger_says_it_used_capture(build, work_root):
+    lines: list[str] = []
+    run_demo(build, work_root / "demo-nojaeger", say=lines.append)
+    assert "test source: capture (jaeger not used)" in lines
+    assert not any("trace id" in line for line in lines)
+
+
+def test_the_demo_falls_back_to_capture_when_jaeger_is_down(build, work_root):
+    lines: list[str] = []
+    steps = run_demo(
+        build,
+        work_root / "demo-down",
+        say=lines.append,
+        otlp_endpoint="http://127.0.0.1:1/v1/traces",
+        jaeger_url="http://127.0.0.1:1",
+    )
+    assert [s.name for s in steps if not s.ok] == []
+    assert any(line.startswith("test source: capture (jaeger not reachable") for line in lines)
+    assert not any("trace id" in line for line in lines)
+
+
+def test_the_demo_imports_from_the_trace_when_jaeger_is_up(build, jaeger, work_root):
+    base, otlp = jaeger
+    lines: list[str] = []
+    steps = run_demo(
+        build, work_root / "demo-jaeger", say=lines.append, otlp_endpoint=otlp, jaeger_url=base
+    )
+    assert [s.name for s in steps if not s.ok] == []
+    assert any(line.startswith("test source: jaeger trace ") for line in lines)
+    assert lines[-1] == f"{len(steps)}/{len(steps)} steps as expected"
+
+
+def test_the_demo_falls_back_when_the_trace_never_arrives(build, jaeger, work_root, monkeypatch):
+    import grudgekeep.demo as demo
+
+    monkeypatch.setattr(demo, "TRACE_WAIT_S", 1)
+    lines: list[str] = []
+    steps = run_demo(
+        build,
+        work_root / "demo-lost",
+        say=lines.append,
+        otlp_endpoint="http://127.0.0.1:1/v1/traces",
+        jaeger_url=jaeger[0],
+    )
+    assert [s.name for s in steps if not s.ok] == []
+    assert "test source: capture (trace did not reach jaeger in 1 s)" in lines
+    assert not any("trace id" in line for line in lines)

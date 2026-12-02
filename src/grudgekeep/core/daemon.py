@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ENV_DIR = "GRUDGEKEEP_MEDVERIFY_DIR"
+QUARTERS = ("2026q3", "2026q4")
 STARTUP_SECONDS = 30.0
 LISTENING = re.compile(r"listening on tcp:127\.0\.0\.1:(\d+)")
 PUBLIC_KEY = re.compile(r"public key ([0-9a-f]{64})")

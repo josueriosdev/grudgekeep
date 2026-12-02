@@ -24,6 +24,22 @@ You need [uv](https://docs.astral.sh/uv/) and a built `medverify-fhir` checkout.
 
 Grudgekeep finds the checkout in a parent folder named `medverify-fhir`. Otherwise set `GRUDGEKEEP_MEDVERIFY_DIR` to its path.
 
+Check that everything is in place:
+
+```sh
+uv run grudgekeep doctor
+```
+
+Each missing piece is listed with what to do. Jaeger is optional.
+
+### Depends on a MedVerify checkout
+
+Grudgekeep is tested with `medverify-fhir` commit `c53472c4e005`. It relies on where that checkout puts its build: the daemon binary, the `medverify` command and the rule tables. If MedVerify moves or changes those, Grudgekeep can break.
+
+- `doctor` warns when the checkout is on a different commit.
+- Its fix lines point to the checkout's own build guide, so they do not go out of date.
+- When moving to a newer MedVerify, run the full tests with it, then update `MEDVERIFY_TESTED` in `src/grudgekeep/preflight.py`.
+
 ## Demo
 
 ```sh
@@ -38,16 +54,17 @@ What it shows:
 - On Q3 rules the buggy agent is flagged as a regression and the fixed one passes.
 - On Q4 rules the same test is flagged stale.
 
+If [Jaeger](https://www.jaegertracing.io/) v2 is running on its default ports, the demo sends its spans there and builds the test from the trace. Otherwise it builds the test directly and says so. Use `--no-jaeger` to skip the check, or `--jaeger` and `--otlp-endpoint` for other addresses.
+
 ## Import from a trace
 
-Spans can go to [Jaeger](https://www.jaegertracing.io/) v2, and a trace there can become a saved test.
+A trace in Jaeger can become a saved test:
 
 ```sh
-uv run grudgekeep demo --otlp-endpoint http://localhost:4318/v1/traces
 uv run grudgekeep import <trace-id> --jaeger http://localhost:16686
 ```
 
-The first command prints the trace id of the buggy check. The saved test is not promoted until a person approves it (see below).
+The demo prints the trace id of the buggy check when Jaeger is running. The saved test is not promoted until a person approves it (see below).
 
 How it stays safe:
 

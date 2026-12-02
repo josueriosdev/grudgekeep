@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Protocol
@@ -71,3 +72,16 @@ class JaegerSource:
             return flatten(payload)
         except (KeyError, TypeError) as err:
             raise TraceSourceError(f"unexpected jaeger response shape: {err!r}") from None
+
+
+def wait_for_trace(
+    source: TraceSource, trace_id: str, seconds: float = 10.0
+) -> list[dict[str, Any]]:
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return source.get_trace(trace_id)
+        except TraceNotFound:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.2)

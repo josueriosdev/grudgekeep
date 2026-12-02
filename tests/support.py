@@ -1,8 +1,5 @@
-import time
-
 from grudgekeep.core.types import Claim, NcciLine
 from grudgekeep.replay.bundle import Baseline, Bundle, Expectation
-from grudgekeep.telemetry.source import TraceNotFound, TraceSource
 
 
 def real_claims() -> tuple[Claim, ...]:
@@ -40,14 +37,3 @@ def fake_bundle(bundle_id: str, promoted: bool = False, label: str = "ptp") -> B
         baseline=Baseline("2026q3", "i" * 8, "p" * 8, "build", "r" * 8),
         promoted=promoted,
     )
-
-
-def wait_for_trace(source: TraceSource, trace_id: str, seconds: float = 10) -> list[dict]:
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            return source.get_trace(trace_id)
-        except TraceNotFound:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.2)

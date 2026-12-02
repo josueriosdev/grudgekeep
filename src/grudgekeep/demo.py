@@ -12,9 +12,14 @@ from grudgekeep.core.session import connect
 from grudgekeep.core.types import CheckRequest
 from grudgekeep.freshness.outcomes import Outcome, assess
 from grudgekeep.incidents.minimize import load_or_create_key
+from grudgekeep.preflight import jaeger_reachable
 from grudgekeep.replay.bundle import Check, capture, promote, save
+from grudgekeep.replay.importer import build_bundle, load_incident
 from grudgekeep.replay.runner import reproduce, retest
 from grudgekeep.telemetry.exporter import make_tracer, read_spans, traced_check
+from grudgekeep.telemetry.source import JaegerSource, TraceNotFound, wait_for_trace
+
+TRACE_WAIT_S = 10
 
 
 @dataclass(frozen=True)
@@ -47,11 +52,14 @@ def run_demo(
     work_dir: Path,
     say: Callable[[str], None] = print,
     otlp_endpoint: str | None = None,
+    jaeger_url: str | None = None,
 ) -> list[Step]:
     run = time.strftime("demo-%Y%m%d-%H%M%S")
     work_dir = Path(work_dir).resolve() / run
     spans = work_dir / "spans.jsonl"
-    tracer, provider = make_tracer(spans, otlp_endpoint)
+    asked = bool(otlp_endpoint and jaeger_url)
+    use_jaeger = asked and jaeger_reachable(jaeger_url)
+    tracer, provider = make_tracer(spans, otlp_endpoint if use_jaeger else None)
     key = load_or_create_key(work_dir.parent / "minimize.key")
     steps: list[Step] = []
 
@@ -81,9 +89,31 @@ def run_demo(
                 "rejected",
             )
 
-            bundle = promote(
-                capture(check, buggy_agent(), buggy, key, "ptp_pair_billed_together", run)
+            label = "ptp_pair_billed_together"
+            bundle = None
+            if use_jaeger:
+                provider.force_flush()
+                trace_id = read_spans(spans)[0]["trace_id"]
+                source = JaegerSource(jaeger_url)
+                try:
+                    wait_for_trace(source, trace_id, TRACE_WAIT_S)
+                except TraceNotFound:
+                    use_jaeger = False
+                    why = f"trace did not reach jaeger in {TRACE_WAIT_S} s"
+                else:
+                    bundle = build_bundle(load_incident(source, trace_id), check, label)
+                    say(f"test source: jaeger trace {trace_id}")
+            else:
+                why = f"jaeger not reachable at {jaeger_url}" if asked else "jaeger not used"
+            if bundle is None:
+                bundle = capture(check, buggy_agent(), buggy, key, label, run)
+                say(f"test source: capture ({why})")
+            record(
+                "test saved",
+                f"{bundle.observed.verdict} {','.join(bundle.observed.finding_codes)}",
+                "fail ptp_modifier_prohibited",
             )
+            bundle = promote(bundle)
             saved = save(bundle, work_dir / "bundles")
             say(f"saved safe test {saved.name}: ids replaced, same verdict")
 
@@ -119,7 +149,7 @@ def run_demo(
 
     recorded = read_spans(spans)
     say(f"{len(recorded)} spans in {spans}")
-    if otlp_endpoint:
+    if use_jaeger:
         say(f"buggy check trace id: {recorded[0]['trace_id']}")
     say(f"{sum(s.ok for s in steps)}/{len(steps)} steps as expected")
     return steps
