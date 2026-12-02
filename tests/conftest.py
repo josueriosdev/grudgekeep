@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from jaeger_runner import VERSION, find_binary, run_jaeger, verified
 
 from grudgekeep.core.client import Client
 from grudgekeep.core.daemon import Daemon, MedverifyBuild, locate_medverify
@@ -92,3 +93,19 @@ def check_q4(build, daemon_q4, tracer):
     client = Client(daemon_q4.base_url, daemon_q4.token)
     store = ReceiptStore(daemon_q4.audit_dir, ReceiptVerifier(build.cli, daemon_q4.public_key_path))
     return lambda request: traced_check(tracer, client, request, store.load)
+
+
+@pytest.fixture(scope="session")
+def jaeger_binary():
+    binary = find_binary(ROOT)
+    if binary is None:
+        pytest.skip("jaeger binary not found; set GRUDGEKEEP_JAEGER_DIR")
+    if not verified(binary):
+        pytest.skip(f"{binary} does not match a pinned jaeger {VERSION} hash; not running it")
+    return binary
+
+
+@pytest.fixture(scope="session")
+def jaeger(jaeger_binary, work_root):
+    with run_jaeger(jaeger_binary, work_root / "jaeger") as urls:
+        yield urls

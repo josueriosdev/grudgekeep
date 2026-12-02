@@ -28,10 +28,12 @@ class Step:
         return self.got == self.want
 
 
-def _connect(build: MedverifyBuild, daemon: Daemon, tracer) -> tuple[Check, ReceiptStore]:
+def _connect(
+    build: MedverifyBuild, daemon: Daemon, tracer, key: bytes
+) -> tuple[Check, ReceiptStore]:
     client = Client(daemon.base_url, daemon.token)
     store = ReceiptStore(daemon.audit_dir, ReceiptVerifier(build.cli, daemon.public_key_path))
-    return (lambda request: traced_check(tracer, client, request, store.load)), store
+    return (lambda request: traced_check(tracer, client, request, store.load, key)), store
 
 
 def _tampered_copy(source: Path, target: Path) -> Path:
@@ -42,12 +44,15 @@ def _tampered_copy(source: Path, target: Path) -> Path:
 
 
 def run_demo(
-    build: MedverifyBuild, work_dir: Path, say: Callable[[str], None] = print
+    build: MedverifyBuild,
+    work_dir: Path,
+    say: Callable[[str], None] = print,
+    otlp_endpoint: str | None = None,
 ) -> list[Step]:
     run = time.strftime("demo-%Y%m%d-%H%M%S")
     work_dir = Path(work_dir).resolve() / run
     spans = work_dir / "spans.jsonl"
-    tracer, provider = make_tracer(spans)
+    tracer, provider = make_tracer(spans, otlp_endpoint)
     key = load_or_create_key(work_dir.parent / "minimize.key")
     steps: list[Step] = []
 
@@ -57,7 +62,7 @@ def run_demo(
 
     try:
         with Daemon(build, work_dir / "q3", quarter="2026q3") as q3:
-            check, store = _connect(build, q3, tracer)
+            check, store = _connect(build, q3, tracer, key)
             say(f"daemon 2026q3 on port {q3.port}")
             buggy, _ = check(CheckRequest.ncci(run, "buggy", buggy_agent()))
             record(
@@ -98,7 +103,7 @@ def run_demo(
             )
 
         with Daemon(build, work_dir / "q4", quarter="2026q4") as q4:
-            check, _ = _connect(build, q4, tracer)
+            check, _ = _connect(build, q4, tracer, key)
             say(f"daemon 2026q4 on port {q4.port}")
             record(
                 "replay on 2026q4",
@@ -113,6 +118,9 @@ def run_demo(
     finally:
         provider.shutdown()
 
-    say(f"{len(read_spans(spans))} spans in {spans}")
+    recorded = read_spans(spans)
+    say(f"{len(recorded)} spans in {spans}")
+    if otlp_endpoint:
+        say(f"buggy check trace id: {recorded[0]['trace_id']}")
     say(f"{sum(s.ok for s in steps)}/{len(steps)} steps as expected")
     return steps
