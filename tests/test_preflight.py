@@ -59,7 +59,7 @@ def test_jaeger_is_not_checked_unless_asked(tmp_path):
 def test_an_unreachable_jaeger_is_optional_and_never_a_blocker(tmp_path):
     check = _by_name(run_checks(tmp_path, "http://127.0.0.1:1"))["jaeger"]
     assert not check.ok and not check.required
-    assert "jaegertracing.io" in check.fix
+    assert check.fix == preflight.FIX_JAEGER
     assert check not in blockers([check])
 
 
