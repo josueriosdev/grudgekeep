@@ -28,6 +28,10 @@ def _stripped(lines):
     return [line.strip() for line in lines]
 
 
+def _assert_all_ok(scenes):
+    assert [(s.title, step.name) for s in scenes for step in s.steps if not step.ok] == []
+
+
 @pytest.fixture(scope="module")
 def story(build, work_root):
     lines: list[str] = []
@@ -54,7 +58,7 @@ def test_the_demo_tells_seven_scenes_in_order(story):
 
 def test_every_scene_behaves_as_expected(story):
     scenes, lines, _, _ = story
-    assert [(s.title, step.name) for s in scenes for step in s.steps if not step.ok] == []
+    _assert_all_ok(scenes)
     assert lines[-1] == "7/7 scenes as expected (14/14 checks)"
 
 
@@ -141,10 +145,6 @@ def test_a_bad_pause_is_refused_before_anything_runs(value, tmp_path, capsys):
     assert stopped.value.code == 2
     assert "argument --pause: must be a number of seconds, 0 or more" in capsys.readouterr().err
     assert not (tmp_path / "w").exists()
-
-
-def _assert_all_ok(scenes):
-    assert [(s.title, step.name) for s in scenes for step in s.steps if not step.ok] == []
 
 
 def test_the_demo_falls_back_to_capture_when_jaeger_is_down(build, work_root):

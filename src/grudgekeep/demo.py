@@ -64,14 +64,14 @@ class _Story:
         self._cli = cli
         self._title: str | None = None
         self._steps: list[Step] = []
-        self.scenes: list[Scene] = []
+        self._scenes: list[Scene] = []
 
     def scene(self, title: str, about: str) -> None:
         self._close()
-        if self.scenes and self._pause:
+        if self._scenes and self._pause:
             sleep(self._pause)
         self._say("")
-        self._say(f"{len(self.scenes) + 1}/{SCENES}  {title}")
+        self._say(f"{len(self._scenes) + 1}/{SCENES}  {title}")
         self.line(about)
         self._title = title
 
@@ -96,11 +96,11 @@ class _Story:
 
     def finish(self) -> list[Scene]:
         self._close()
-        return self.scenes
+        return self._scenes
 
     def _close(self) -> None:
         if self._title is not None:
-            self.scenes.append(Scene(self._title, tuple(self._steps)))
+            self._scenes.append(Scene(self._title, tuple(self._steps)))
             self._title, self._steps = None, []
 
 
