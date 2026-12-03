@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
@@ -66,7 +67,11 @@ class JaegerSource:
             if err.code == 404:
                 raise TraceNotFound(trace_id) from None
             raise TraceSourceError(f"jaeger answered {err.code} for {url}") from None
-        except (urllib.error.URLError, OSError) as err:
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise TraceSourceError(
+                f"jaeger answered with something that is not JSON for {url}"
+            ) from None
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:
             raise TraceSourceError(f"cannot reach jaeger at {self.base_url}: {err}") from None
         try:
             return flatten(payload)

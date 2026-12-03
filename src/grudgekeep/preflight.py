@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import shutil
 import subprocess
 import sys
@@ -44,7 +45,7 @@ def jaeger_reachable(url: str, timeout: float = 1.0) -> bool:
         return False
     try:
         urllib.request.urlopen(url, timeout=timeout).close()
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         return False
     return True
 
