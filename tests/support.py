@@ -1,5 +1,42 @@
+import socket
+import threading
+from contextlib import contextmanager
+from http.server import HTTPServer
+
 from grudgekeep.core.types import Claim, NcciLine
 from grudgekeep.replay.bundle import Baseline, Bundle, Expectation
+
+
+@contextmanager
+def http_server(handler):
+    server = HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextmanager
+def not_http_server():
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def answer():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.recv(1024)
+                conn.sendall(b"NOT HTTP\r\n\r\n")
+
+    threading.Thread(target=answer, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+    finally:
+        listener.close()
 
 
 def real_claims() -> tuple[Claim, ...]:

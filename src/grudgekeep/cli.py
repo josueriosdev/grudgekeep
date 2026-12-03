@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
 from dataclasses import replace
@@ -41,6 +42,16 @@ class Selection(NamedTuple):
     skipped: int
 
 
+def _seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not (math.isfinite(value) and value >= 0):
+        raise argparse.ArgumentTypeError("must be a number of seconds, 0 or more")
+    return value
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="grudgekeep")
     commands = parser.add_subparsers(dest="command")
@@ -60,6 +71,9 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument("--jaeger", default=JAEGER_URL, help="Jaeger query URL, used if reachable")
     demo.add_argument("--otlp-endpoint", default=OTLP_URL, help="where spans go when Jaeger is up")
     demo.add_argument("--no-jaeger", action="store_true", help="do not look for Jaeger")
+    demo.add_argument(
+        "--pause", type=_seconds, default=0.0, help="seconds to wait between scenes, for recording"
+    )
 
     imp = add("import", "turn a trace in Jaeger into a saved test", checkout=True)
     imp.add_argument("trace_id")
@@ -118,8 +132,10 @@ def _doctor(args: argparse.Namespace) -> int:
 
 def _demo(build: MedverifyBuild, args: argparse.Namespace) -> int:
     jaeger, otlp = (None, None) if args.no_jaeger else (args.jaeger, args.otlp_endpoint)
-    steps = run_demo(build, args.work_dir, otlp_endpoint=otlp, jaeger_url=jaeger)
-    return 0 if all(s.ok for s in steps) else 1
+    scenes = run_demo(
+        build, args.work_dir, main, otlp_endpoint=otlp, jaeger_url=jaeger, pause=args.pause
+    )
+    return 0 if all(s.ok for s in scenes) else 1
 
 
 def _save_import(build: MedverifyBuild, args: argparse.Namespace, incident: Incident) -> int:

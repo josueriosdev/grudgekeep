@@ -46,13 +46,17 @@ Grudgekeep is tested with `medverify-fhir` commit `c53472c4e005`. It relies on w
 uv run grudgekeep demo
 ```
 
-What it shows:
+It tells the loop in 7 short scenes and checks each one:
 
-- A buggy agent is blocked and a fixed one passes.
-- Both receipts verify, and a tampered one is rejected.
-- The failure is saved as a safe test.
-- On Q3 rules the buggy agent is flagged as a regression and the fixed one passes.
-- On Q4 rules the same test is flagged stale.
+1. A buggy agent bills two codes that are not allowed together and is blocked. A fixed agent passes.
+2. Both receipts verify, and a tampered one is rejected.
+3. The failure is saved as a safe test.
+4. A person approves it with `list` and `promote`. Before that, `replay` refuses it.
+5. `replay` on Q3 rules passes.
+6. `replay` on Q4 rules flags the test stale.
+7. In code (`retest`), the buggy agent is a regression and the fixed one passes.
+
+It exits 0 only if every scene behaves as expected. Add `--pause 5` to wait between scenes, for example when recording.
 
 If [Jaeger](https://www.jaegertracing.io/) v2 is running on its default ports, the demo sends its spans there and builds the test from the trace. Otherwise it builds the test directly and says so. Use `--no-jaeger` to skip the check, or `--jaeger` and `--otlp-endpoint` for other addresses.
 
