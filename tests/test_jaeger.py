@@ -1,9 +1,10 @@
 import subprocess
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 from jaeger_runner import VERSION, find_binary
-from support import real_claims
+from support import http_server, not_http_server, real_claims
 
 from grudgekeep.core.types import CheckRequest
 from grudgekeep.telemetry.exporter import (
@@ -14,7 +15,12 @@ from grudgekeep.telemetry.exporter import (
     read_spans,
     traced_check,
 )
-from grudgekeep.telemetry.source import JaegerSource, TraceNotFound, wait_for_trace
+from grudgekeep.telemetry.source import (
+    JaegerSource,
+    TraceNotFound,
+    TraceSourceError,
+    wait_for_trace,
+)
 
 
 @pytest.fixture
@@ -47,6 +53,34 @@ def test_a_span_reads_back_from_jaeger_equal_to_the_local_one(exported):
 def test_an_unknown_trace_is_not_found(jaeger):
     with pytest.raises(TraceNotFound):
         JaegerSource(jaeger[0]).get_trace("f" * 32)
+
+
+class SignInPage(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"<html>sign in</html>"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_a_page_that_is_not_json_is_a_source_error():
+    with http_server(SignInPage) as url, pytest.raises(TraceSourceError, match="not JSON"):
+        JaegerSource(url).get_trace("f" * 32)
+
+
+def test_a_port_that_does_not_speak_http_is_a_source_error():
+    with not_http_server() as url, pytest.raises(TraceSourceError, match="cannot reach jaeger"):
+        JaegerSource(url).get_trace("f" * 32)
+
+
+@pytest.mark.parametrize("url", ["http://local host", "jaeger"])
+def test_a_malformed_address_is_a_source_error(url):
+    with pytest.raises(TraceSourceError, match="cannot reach jaeger"):
+        JaegerSource(url).get_trace("f" * 32)
 
 
 ROOT = Path(__file__).resolve().parent.parent

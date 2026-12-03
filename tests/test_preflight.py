@@ -1,4 +1,5 @@
 import pytest
+from support import not_http_server
 
 from grudgekeep import preflight
 from grudgekeep.preflight import blockers, run_checks
@@ -74,10 +75,23 @@ def test_a_running_jaeger_is_ok(build, jaeger):
 
 
 @pytest.mark.parametrize(
-    "url", ["http://127.0.0.1:1", "not a url", "", "file:///etc/hosts", "ftp://127.0.0.1/"]
+    "url",
+    [
+        "http://127.0.0.1:1",
+        "not a url",
+        "",
+        "file:///etc/hosts",
+        "ftp://127.0.0.1/",
+        "http://local host/",
+    ],
 )
 def test_jaeger_reachable_is_false_for_a_bad_address(url):
     assert not preflight.jaeger_reachable(url)
+
+
+def test_jaeger_reachable_is_false_when_the_port_does_not_speak_http():
+    with not_http_server() as url:
+        assert not preflight.jaeger_reachable(url)
 
 
 def test_a_missing_second_table_is_still_a_blocker(build, tmp_path):
