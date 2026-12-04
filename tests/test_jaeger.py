@@ -86,9 +86,24 @@ def test_a_malformed_address_is_a_source_error(url):
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_the_jaeger_binary_is_the_pinned_version(jaeger):
+@pytest.mark.parametrize("where", ["tools folder", "release folder", "binary"])
+def test_jaeger_dir_finds_the_binary(tmp_path, monkeypatch, where):
+    binary = tmp_path / "jaeger-2.23.0-darwin-arm64" / "jaeger"
+    binary.parent.mkdir()
+    binary.write_bytes(b"jaeger")
+    path = {"tools folder": tmp_path, "release folder": binary.parent, "binary": binary}[where]
+    monkeypatch.setenv("GRUDGEKEEP_JAEGER_DIR", str(path))
+    assert find_binary(ROOT) == binary
+
+
+def test_a_jaeger_dir_without_jaeger_finds_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRUDGEKEEP_JAEGER_DIR", str(tmp_path))
+    assert find_binary(ROOT) is None
+
+
+def test_the_jaeger_binary_is_the_pinned_version(jaeger_binary):
     out = subprocess.run(
-        [str(find_binary(ROOT)), "version"], capture_output=True, text=True, check=True
+        [str(jaeger_binary), "version"], capture_output=True, text=True, check=True
     )
     assert f"v{VERSION}" in out.stdout + out.stderr
 

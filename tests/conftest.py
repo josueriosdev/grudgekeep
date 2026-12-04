@@ -99,7 +99,7 @@ def check_q4(build, daemon_q4, tracer):
 def jaeger_binary():
     binary = find_binary(ROOT)
     if binary is None:
-        pytest.skip("jaeger binary not found; set GRUDGEKEEP_JAEGER_DIR")
+        pytest.skip("jaeger binary not found; set GRUDGEKEEP_JAEGER_DIR to its folder")
     if not verified(binary):
         pytest.skip(f"{binary} does not match a pinned jaeger {VERSION} hash; not running it")
     return binary
