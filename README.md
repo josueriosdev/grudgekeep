@@ -1,44 +1,43 @@
 # Grudgekeep
 
-Saves an AI agent's failures as safe, replayable tests. Flags a test when the rules it was made under have changed.
+Turns an AI agent's failures into safe, replayable tests, and flags a test when the rules it was made under change.
 
 ## How it works
 
-1. The agent's output goes to a local [MedVerify](https://github.com/koolestasian/medverify-fhir) daemon, which checks it and signs a receipt.
+1. A local [MedVerify](https://github.com/koolestasian/medverify-fhir) daemon checks the agent's output and signs a receipt.
 2. Grudgekeep verifies the receipt.
-3. A failure is saved as a test. Patient, provider and claim ids are swapped for fake ones, and the verdict stays the same.
-4. Later you replay the test against a live daemon.
+3. A failure is saved as a test, with fake patient, provider and claim ids and the same verdict.
+4. Later, the test is replayed against a live daemon.
 
-A replay ends in one of four outcomes (below). `grudgekeep replay` can report the first three. Agent regression needs an agent to run, so it comes from the `retest` function in code.
+Each replay ends in one of four outcomes:
 
 | Outcome | Meaning |
 |---|---|
-| pass | The test still holds: same input, same rules, same verdict. For a retest, the agent now gets the expected verdict. |
+| pass | Same input, same rules, same verdict. For a retest, the agent now gets the expected verdict. |
 | stale fixture | The rules changed (for example a new quarter), so the test is out of date. |
-| verifier changed | The daemon build changed, so the verdict can't be compared. |
+| verifier changed | The daemon build changed, so the verdicts can't be compared. |
 | agent regression | A retest of an agent still fails the test. |
+
+`grudgekeep replay` reports the first three. Agent regression needs an agent to run, so it comes from `retest` in code.
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/) and a built `medverify-fhir` checkout. Build it by following its `docs/LAYER1.md`. It must include the daemon, the `medverify verify-receipt` command, and the 2026 Q3 and Q4 tables.
+You need [uv](https://docs.astral.sh/uv/) and a `medverify-fhir` checkout built by its `docs/LAYER1.md`, with the daemon, the `medverify verify-receipt` command and the 2026 Q3 and Q4 tables.
 
-Grudgekeep finds the checkout in a parent folder named `medverify-fhir`. Otherwise set `GRUDGEKEEP_MEDVERIFY_DIR` to its path.
-
-Check that everything is in place:
+Clone it next to this repo, or point to it with `--medverify-dir` or `GRUDGEKEEP_MEDVERIFY_DIR`. Then check the setup:
 
 ```sh
 uv run grudgekeep doctor
 ```
 
-Each missing piece is listed with what to do. Jaeger is optional.
+It lists each missing piece and how to fix it. Jaeger is optional.
 
 ### Depends on a MedVerify checkout
 
-Grudgekeep is tested with `medverify-fhir` commit `c53472c4e005`. It relies on where that checkout puts its build: the daemon binary, the `medverify` command and the rule tables. If MedVerify moves or changes those, Grudgekeep can break.
+Grudgekeep is tested with `medverify-fhir` commit `c53472c4e005`. It relies on where that checkout puts the daemon, the `medverify` command and the rule tables, so it can break if MedVerify moves them.
 
-- `doctor` warns when the checkout is on a different commit.
-- Its fix lines point to the checkout's own build guide, so they do not go out of date.
-- When moving to a newer MedVerify, run the full tests with it, then update `MEDVERIFY_TESTED` in `src/grudgekeep/preflight.py`.
+- `doctor` warns when the checkout is on another commit. Its fix lines point to the checkout's own build guide.
+- To move to a newer MedVerify, run the full tests against it, then update `MEDVERIFY_TESTED` in `src/grudgekeep/preflight.py`.
 
 ## Demo
 
@@ -46,39 +45,33 @@ Grudgekeep is tested with `medverify-fhir` commit `c53472c4e005`. It relies on w
 uv run grudgekeep demo
 ```
 
-It tells the loop in 7 short scenes and checks each one:
+It runs the loop in 7 scenes and checks each one:
 
 1. A buggy agent bills two codes that are not allowed together and is blocked. A fixed agent passes.
-2. Both receipts verify, and a tampered one is rejected.
+2. Both receipts verify. A tampered one is rejected.
 3. The failure is saved as a safe test.
-4. A person approves it with `list` and `promote`. Before that, `replay` refuses it.
-5. `replay` on Q3 rules passes.
-6. `replay` on Q4 rules flags the test stale.
+4. A person approves it with `list` and `promote`. Until then, `replay` refuses it.
+5. `replay` passes on Q3 rules.
+6. `replay` flags the test stale on Q4 rules.
 7. In code (`retest`), the buggy agent is a regression and the fixed one passes.
 
-It exits 0 only if every scene behaves as expected. Add `--pause 5` to wait between scenes, for example when recording.
+It exits 0 only if every scene behaves as expected. `--pause 5` waits 5 seconds between scenes, for recording.
 
-If [Jaeger](https://www.jaegertracing.io/) v2 is running on its default ports, the demo sends its spans there and builds the test from the trace. Otherwise it builds the test directly and says so. Use `--no-jaeger` to skip the check, or `--jaeger` and `--otlp-endpoint` for other addresses.
+If [Jaeger](https://www.jaegertracing.io/) v2 is running on its default ports, the demo sends its spans there and builds the test from the trace. Otherwise it builds the test directly and says so. `--no-jaeger` skips the check. `--jaeger` and `--otlp-endpoint` set other addresses.
 
 ## Import from a trace
-
-A trace in Jaeger can become a saved test:
 
 ```sh
 uv run grudgekeep import <trace-id> --jaeger http://localhost:16686
 ```
 
-The demo prints the trace id of the buggy check when Jaeger is running. The saved test is not promoted until a person approves it (see below).
-
-How it stays safe:
+Turns a trace in Jaeger into a saved test, not yet promoted. The demo prints the buggy check's trace id when Jaeger is running.
 
 - Each span carries the claim with fake ids, plus a hash of it.
-- Import refuses a cut claim, real (non-fake) ids, a changed quarter or verdict, and a bad trace id.
-- The hash catches cutting and corruption. It does not stop a forged span.
+- Import refuses a cut claim, non-fake ids, a changed quarter or verdict, and a bad trace id.
+- The hash catches cutting and corruption, not a forged span.
 
 ## Saved tests
-
-Tests live in `.grudgekeep/bundles` by default. Every command takes `--bundles-dir` to use another folder.
 
 ```sh
 uv run grudgekeep list
@@ -86,11 +79,12 @@ uv run grudgekeep promote <id>
 uv run grudgekeep replay
 ```
 
-- `list` shows each test, whether it is promoted, its quarter and what it saw.
-- `promote` approves a test. The id can be the first few characters. Only a person should run it.
-- `replay` re-sends each promoted test to a live daemon and prints one outcome per test. Add an id to replay one test, or `--quarter 2026q4` to try other rules.
-- `replay` exits 0 only if every test passes, so it works in scripts. It fails if no test is promoted.
-- Tests that are not promoted are never replayed.
+- `list` shows each test: promoted or not, its quarter, and what it saw.
+- `promote` approves a test. The start of the id is enough. Only a person should run it.
+- `replay` re-sends each promoted test to a live daemon and prints its outcome. Give an id for one test, or `--quarter 2026q4` to try other rules.
+- `replay` exits 0 only if every test passes, and fails if none is promoted. Unpromoted tests are never replayed.
+
+Tests are saved in `.grudgekeep/bundles`. `import`, `list`, `promote` and `replay` take `--bundles-dir` to use another folder.
 
 ## Tests
 
@@ -98,8 +92,8 @@ uv run grudgekeep replay
 uv run pytest
 ```
 
-- Tests that need the daemon are skipped without a built checkout.
-- Jaeger tests need the v2.23.0 binary in `.grudgekeep/tools/jaeger/`, or in the folder named by `GRUDGEKEEP_JAEGER_DIR`. They are skipped without it.
+- Without a built checkout, tests that need the daemon are skipped.
+- Jaeger tests need the v2.23.0 binary in `.grudgekeep/tools/jaeger/`, or in the folder set by `GRUDGEKEEP_JAEGER_DIR`. Otherwise they are skipped.
 - No test mocks the daemon.
 
 ## License
