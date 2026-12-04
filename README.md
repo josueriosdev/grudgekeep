@@ -99,7 +99,7 @@ uv run pytest
 ```
 
 - Tests that need the daemon are skipped without a built checkout.
-- Jaeger tests need the v2.23.0 binary in `.grudgekeep/tools/jaeger/` or at `GRUDGEKEEP_JAEGER_DIR`. They are skipped without it.
+- Jaeger tests need the v2.23.0 binary in `.grudgekeep/tools/jaeger/`, or in the folder named by `GRUDGEKEEP_JAEGER_DIR`. They are skipped without it.
 - No test mocks the daemon.
 
 ## License

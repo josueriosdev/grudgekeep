@@ -63,8 +63,8 @@ def verified(binary: Path) -> bool:
 
 def find_binary(root: Path) -> Path | None:
     override = os.environ.get("GRUDGEKEEP_JAEGER_DIR")
-    candidates = [Path(override)] if override else []
-    candidates += sorted((root / ".grudgekeep" / "tools" / "jaeger").glob("jaeger-*/jaeger"))
+    path = Path(override) if override else root / ".grudgekeep" / "tools" / "jaeger"
+    candidates = [path, path / "jaeger", *sorted(path.glob("jaeger-*/jaeger"))]
     return next((c for c in candidates if c.is_file()), None)
 
 
