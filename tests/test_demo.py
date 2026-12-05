@@ -1,5 +1,6 @@
 import io
 import re
+import sys
 import urllib.error
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
@@ -10,22 +11,56 @@ from support import http_server
 
 from grudgekeep import demo
 from grudgekeep.agents import buggy_agent
-from grudgekeep.cli import main
+from grudgekeep.cli import _wants_color, main
 from grudgekeep.demo import run_demo
+from grudgekeep.incidents.minimize import minimize_claims
+from grudgekeep.replay import bundle as bundle_module
 
 SCENE_STEPS = [
     ["buggy agent", "fixed agent"],
     ["receipts verified", "tampered receipt"],
-    ["test saved"],
-    ["listed, not promoted", "replay refused before approval", "promoted", "listed, promoted"],
-    ["replay on 2026q3"],
-    ["replay on 2026q4", "fixed agent on 2026q4"],
+    ["test saved", "ids are fake"],
+    ["listed as not promoted", "refused: nothing promoted", "promoted", "listed as promoted"],
+    ["pass on 2026q3"],
+    ["stale fixture on 2026q4", "fixed agent on 2026q4"],
     ["buggy agent vs test", "fixed agent vs test"],
 ]
 
 
+SHOWS = [
+    "MedVerify catches the mistake",
+    "every verdict is signed; a changed receipt is caught",
+    "the failure is now a test with fake ids",
+    "nothing is replayed without a person's OK",
+    "same input, same rules, same verdict",
+    "a rule change flags the test, not the agent",
+    "a fix is checked against the saved test (in code for now)",
+]
+INTRO = [
+    "Grudgekeep demo: fake claims, real MedVerify checker",
+    "Testing: does an AI billing agent's mistake become a test that keeps",
+    "catching it, and notices when the rules change?",
+]
+
+
+def _plain(line):
+    return re.sub(r"\033\[[0-9;]*m", "", line)
+
+
 def _stripped(lines):
-    return [line.strip() for line in lines]
+    return [_plain(line).strip() for line in lines]
+
+
+def _fact(lines, label):
+    return next(
+        line.split(None, 1)[1] for line in _stripped(lines) if line.split(None, 1)[:1] == [label]
+    )
+
+
+def _index(lines, start, after=0):
+    return next(
+        i for i, line in enumerate(_stripped(lines)) if i >= after and line.startswith(start)
+    )
 
 
 def _assert_all_ok(scenes):
@@ -49,6 +84,15 @@ def story(build, work_root):
     return scenes, lines, calls, bundles
 
 
+@pytest.fixture(scope="module")
+def full_story(build, work_root):
+    lines: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(work_root)
+        scenes = run_demo(build, work_root / "full", main, say=lines.append, full=True, color=True)
+    return scenes, lines
+
+
 def test_the_demo_tells_seven_scenes_in_order(story):
     scenes, lines, _, _ = story
     headers = [line for line in lines if re.match(r"\d/7  \S", line)]
@@ -59,20 +103,44 @@ def test_the_demo_tells_seven_scenes_in_order(story):
 def test_every_scene_behaves_as_expected(story):
     scenes, lines, _, _ = story
     _assert_all_ok(scenes)
-    assert lines[-1] == "7/7 scenes as expected (14/14 checks)"
+    assert lines[-1] == "7/7 scenes as expected (15/15 checks)"
+
+
+def test_the_demo_says_what_it_tests(story):
+    _, lines, _, _ = story
+    assert lines[:3] == INTRO
+    assert (
+        _fact(lines, "claim") == "Y9001 + Y9024 on 2026-08-12, Q3 rules; the fix bills Y9001 only"
+    )
+
+
+def test_every_scene_says_what_it_shows(story):
+    _, lines, _, _ = story
+    stripped = _stripped(lines)
+    assert [line[8:] for line in stripped if line.startswith("shows   ")] == SHOWS
+    recap = _index(lines, "What this showed")
+    assert lines[recap + 1 : recap + 8] == [f"  ✓ {text}" for text in SHOWS]
+
+
+def test_the_default_output_has_no_details_or_colour(story):
+    _, lines, _, _ = story
+    assert not any("┆" in line or "\033" in line or "port" in line for line in lines)
+    assert max(len(line) for line in lines) <= 80
 
 
 def test_the_demo_without_jaeger_says_it_used_capture(story):
     _, lines, _, _ = story
-    assert "test source: capture (jaeger not used)" in _stripped(lines)
-    assert not any("trace id" in line for line in lines)
+    assert _fact(lines, "source") == "capture (jaeger not used)"
+    assert not any("jaeger trace" in line for line in lines)
 
 
 def test_scenes_4_to_6_run_the_real_cli_as_printed(story, work_root):
     _, lines, calls, bundles = story
     [saved] = bundles.glob("*.json")
     short = saved.stem[:6]
-    shown = [line for line in _stripped(lines) if line.startswith("$ ")]
+    shown = [
+        re.split(r"\s{2,}", line[2:])[0] for line in _stripped(lines) if line.startswith("✓ $ ")
+    ]
     assert shown == [
         "$ grudgekeep list",
         "$ grudgekeep replay",
@@ -90,7 +158,27 @@ def test_scenes_4_to_6_run_the_real_cli_as_printed(story, work_root):
         ["replay", "--quarter", "2026q4"],
     ]
     assert all(work_root / call[call.index("--bundles-dir") + 1] == bundles for call in calls)
-    assert f"promoted {saved.stem}" in _stripped(lines)
+
+
+def test_full_shows_details_under_each_scene(full_story):
+    _, lines = full_story
+    stripped = _stripped(lines)
+    port = _index(lines, "┆ daemon on port")
+    assert _index(lines, "1/7") < port < _index(lines, "2/7")
+    shows_2 = _index(lines, "shows", _index(lines, "2/7"))
+    assert not any(line.startswith("┆") for line in stripped[shows_2 : _index(lines, "3/7")])
+    shows_4 = _index(lines, "shows", _index(lines, "4/7"))
+    promoted = _index(lines, "┆   promoted ", shows_4)
+    assert shows_4 < promoted < _index(lines, "5/7")
+    assert "┆ exit 0" in stripped[shows_4 : _index(lines, "5/7")]
+    spans = [i for i, line in enumerate(stripped) if re.match(r"┆ \d+ spans in ", line)]
+    assert len(spans) == 1 and spans[0] > _index(lines, "What this showed")
+
+
+def test_colour_marks_checks(full_story):
+    _, lines = full_story
+    assert all("\033[32m✓" in line for line in lines if "✓" in line)
+    assert _plain(lines[-1]) == "7/7 scenes as expected (15/15 checks)"
 
 
 def test_paths_are_shown_relative_to_the_current_folder(story, work_root):
@@ -107,19 +195,52 @@ def test_the_demo_pauses_between_scenes(story):
     assert [line[:3] for line in after] == ["2/7", "3/7", "4/7", "5/7", "6/7", "7/7"]
 
 
-def test_the_demo_command_passes_pause_and_exits_1_on_a_wrong_result(
+def test_the_demo_command_passes_its_settings_and_exits_1_on_a_wrong_result(
     build, work_root, monkeypatch, capsys
 ):
     slept: list[float] = []
     monkeypatch.setattr(demo, "sleep", slept.append)
     monkeypatch.setattr(demo, "fixed_agent", buggy_agent)
-    argv = ["demo", "--no-jaeger", "--pause", "0.01", "--medverify-dir", str(build.root)]
+    argv = ["demo", "--no-jaeger", "--full", "--pause", "0.01", "--medverify-dir", str(build.root)]
     assert main(argv + ["--work-dir", str(work_root / "broken")]) == 1
-    out = _stripped(capsys.readouterr().out.splitlines())
-    assert "FAIL fixed agent: fail" in out
-    assert "FAIL fixed agent vs test: agent regression" in out
-    assert out[-1] == "5/7 scenes as expected (12/14 checks)"
+    raw = capsys.readouterr().out
+    out = _stripped(raw.splitlines())
+    assert "\033" not in raw
+    assert any(line.startswith("┆") for line in out)
+    assert any(line.startswith("✗ fixed agent ") and line.endswith("(want pass)") for line in out)
+    assert any(line.startswith("✗ fixed agent vs test ") for line in out)
+    recap = out[out.index("What this showed") + 1 :][:7]
+    assert [line[0] for line in recap] == ["✗", "✓", "✓", "✓", "✓", "✓", "✗"]
+    assert "shows   not shown: MedVerify catches the mistake" in out
+    assert "shows   every verdict is signed; a changed receipt is caught" in out
+    assert out[-1] == "5/7 scenes as expected (13/15 checks)"
     assert slept == [0.01] * 6
+
+
+def test_the_demo_checks_the_saved_test_has_only_fake_ids(story):
+    _, lines, _, _ = story
+    [line] = [line for line in _stripped(lines) if line.startswith("✓ ids are fake")]
+    assert line.endswith("fake, no originals left")
+
+
+def test_an_original_id_left_anywhere_in_the_file_fails_the_fake_id_check(tmp_path):
+    original = buggy_agent()
+    safe = minimize_claims(b"k" * 32, original)
+    saved = tmp_path / "test.json"
+    saved.write_text('{"label": "synthetic-provider"}')
+    assert demo._fake_ids(saved, safe, original) == "original ids kept: synthetic-provider"
+    saved.write_text("{}")
+    assert demo._fake_ids(saved, safe, original) == "fake, no originals left"
+
+
+def test_a_saved_test_with_real_ids_fails_the_fake_id_check(build, work_root, monkeypatch):
+    monkeypatch.setattr(bundle_module, "minimize_claims", lambda key, claims: claims)
+    lines: list[str] = []
+    scenes = run_demo(build, work_root / "real-ids", main, say=lines.append)
+    assert [step.name for s in scenes for step in s.steps if not step.ok] == ["ids are fake"]
+    [failed] = [line for line in _stripped(lines) if line.startswith("✗ ids are fake")]
+    assert "not fake: buggy, synthetic-beneficiary, synthetic-provider" in failed
+    assert "shows   not shown: the failure is now a test with fake ids" in _stripped(lines)
 
 
 def test_a_cli_step_fails_when_its_output_does_not_say_it(build, work_root):
@@ -127,15 +248,49 @@ def test_a_cli_step_fails_when_its_output_does_not_say_it(build, work_root):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             return main(argv)
 
-    scenes = run_demo(build, work_root / "silent", silent, say=lambda line: None)
+    lines: list[str] = []
+    scenes = run_demo(build, work_root / "silent", silent, say=lines.append)
     assert [step.name for s in scenes for step in s.steps if not step.ok] == [
-        "listed, not promoted",
-        "replay refused before approval",
+        "listed as not promoted",
+        "refused: nothing promoted",
         "promoted",
-        "listed, promoted",
-        "replay on 2026q3",
-        "replay on 2026q4",
+        "listed as promoted",
+        "pass on 2026q3",
+        "stale fixture on 2026q4",
     ]
+    failed = [line for line in _stripped(lines) if line.startswith("✗ $ grudgekeep")]
+    assert len(failed) == 6 and all("(got exit" in line for line in failed)
+
+
+class _Terminal:
+    def __init__(self, tty):
+        self.tty = tty
+
+    def isatty(self):
+        return self.tty
+
+
+@pytest.mark.parametrize(
+    ("tty", "no_color", "want"),
+    [(True, None, True), (True, "1", False), (True, "", True), (False, None, False)],
+)
+def test_colour_follows_the_terminal_and_no_color(monkeypatch, tty, no_color, want):
+    monkeypatch.setattr(sys, "stdout", _Terminal(tty))
+    if no_color is None:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+    else:
+        monkeypatch.setenv("NO_COLOR", no_color)
+    assert _wants_color() is want
+
+
+def test_the_demo_does_not_crash_when_the_output_is_ascii_only(build, work_root, monkeypatch):
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="ascii")
+    monkeypatch.setattr(sys, "stdout", out)
+    argv = ["demo", "--no-jaeger", "--medverify-dir", str(build.root)]
+    assert main(argv + ["--work-dir", str(work_root / "ascii")]) == 0
+    out.flush()
+    assert b"\\u2713 buggy agent" in raw.getvalue()
 
 
 @pytest.mark.parametrize("value", ["-1", "nan", "inf", "soon"])
@@ -158,10 +313,8 @@ def test_the_demo_falls_back_to_capture_when_jaeger_is_down(build, work_root):
         jaeger_url="http://127.0.0.1:1",
     )
     _assert_all_ok(scenes)
-    assert any(
-        line.startswith("test source: capture (jaeger not reachable") for line in _stripped(lines)
-    )
-    assert not any("trace id" in line for line in lines)
+    assert _fact(lines, "source").startswith("capture (jaeger not reachable")
+    assert not any("jaeger trace" in line for line in lines)
 
 
 def test_the_demo_imports_from_the_trace_when_jaeger_is_up(build, jaeger, work_root):
@@ -176,9 +329,8 @@ def test_the_demo_imports_from_the_trace_when_jaeger_is_up(build, jaeger, work_r
         jaeger_url=base,
     )
     _assert_all_ok(scenes)
-    assert any(line.startswith("test source: jaeger trace ") for line in _stripped(lines))
-    assert any(line.startswith("buggy check trace id: ") for line in lines)
-    assert lines[-1] == "7/7 scenes as expected (14/14 checks)"
+    assert re.fullmatch(r"jaeger trace [0-9a-f]{32}", _fact(lines, "source"))
+    assert lines[-1] == "7/7 scenes as expected (15/15 checks)"
 
 
 def test_the_demo_falls_back_when_the_trace_never_arrives(build, jaeger, work_root, monkeypatch):
@@ -193,8 +345,8 @@ def test_the_demo_falls_back_when_the_trace_never_arrives(build, jaeger, work_ro
         jaeger_url=jaeger[0],
     )
     _assert_all_ok(scenes)
-    assert "test source: capture (trace did not reach jaeger in 1 s)" in _stripped(lines)
-    assert not any("trace id" in line for line in lines)
+    assert _fact(lines, "source") == "capture (trace did not reach jaeger in 1 s)"
+    assert not any("jaeger trace" in line for line in lines)
 
 
 def _fails_after_one_trace(target, failure):
@@ -238,7 +390,7 @@ def test_the_demo_reads_the_trace_once(build, jaeger, work_root, failure):
             jaeger_url=proxy,
         )
     _assert_all_ok(scenes)
-    assert any(line.startswith("test source: jaeger trace ") for line in _stripped(lines))
+    assert _fact(lines, "source").startswith("jaeger trace ")
 
 
 def test_the_demo_falls_back_when_jaeger_stops_answering(build, work_root):
@@ -262,8 +414,5 @@ def test_the_demo_falls_back_when_jaeger_stops_answering(build, work_root):
             jaeger_url=url,
         )
     _assert_all_ok(scenes)
-    stripped = _stripped(lines)
-    assert any(
-        line.startswith("test source: capture (jaeger stopped answering") for line in stripped
-    )
-    assert not any("trace id" in line for line in lines)
+    assert _fact(lines, "source").startswith("capture (jaeger stopped answering")
+    assert not any("jaeger trace" in line for line in lines)
