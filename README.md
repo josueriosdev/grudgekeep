@@ -55,7 +55,7 @@ It runs the loop in 7 scenes and checks each one:
 6. `replay` flags the test stale on Q4 rules.
 7. In code (`retest`), the buggy agent is a regression and the fixed one passes.
 
-It exits 0 only if every scene behaves as expected. `--pause 5` waits 5 seconds between scenes, for recording.
+It exits 0 only if every scene behaves as expected. `--pause 5` waits 5 seconds between scenes, for recording. `--full` also shows each scene's details: the exact commands and their output, ports and files.
 
 If [Jaeger](https://www.jaegertracing.io/) v2 is running on its default ports, the demo sends its spans there and builds the test from the trace. Otherwise it builds the test directly and says so. `--no-jaeger` skips the check. `--jaeger` and `--otlp-endpoint` set other addresses.
 

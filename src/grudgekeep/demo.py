@@ -9,7 +9,7 @@ from pathlib import Path
 from time import sleep
 from typing import Any
 
-from grudgekeep.agents import buggy_agent, fixed_agent
+from grudgekeep.agents import CLAIM_DATE, PTP_PAIR, buggy_agent, fixed_agent
 from grudgekeep.core.daemon import Daemon, MedverifyBuild
 from grudgekeep.core.receipts import ReceiptStore
 from grudgekeep.core.session import connect
@@ -32,6 +32,12 @@ from grudgekeep.telemetry.source import (
 TRACE_WAIT_S = 10
 SCENES = 7
 LABEL = "ptp_pair"
+INTRO = (
+    "Grudgekeep demo: fake claims, real MedVerify checker",
+    "Testing: does an AI billing agent's mistake become a test that keeps",
+    "catching it, and notices when the rules change?",
+)
+BOLD, DIM, RED, GREEN, CYAN = "1", "2", "31", "32", "36"
 
 Cli = Callable[[list[str]], int]
 
@@ -50,6 +56,7 @@ class Step:
 @dataclass(frozen=True)
 class Scene:
     title: str
+    shows: str
     steps: tuple[Step, ...]
 
     @property
@@ -58,50 +65,81 @@ class Scene:
 
 
 class _Story:
-    def __init__(self, say: Callable[[str], None], pause: float, cli: Cli) -> None:
+    def __init__(
+        self, say: Callable[[str], None], pause: float, cli: Cli, full: bool, color: bool
+    ) -> None:
         self._say = say
         self._pause = pause
         self._cli = cli
+        self._full = full
+        self._color = color
         self._title: str | None = None
+        self._shows = ""
         self._steps: list[Step] = []
+        self._details: list[str] = []
         self._scenes: list[Scene] = []
 
-    def scene(self, title: str, about: str) -> None:
+    def paint(self, text: str, code: str) -> str:
+        return f"\033[{code}m{text}\033[0m" if self._color else text
+
+    def intro(self) -> None:
+        self._say(self.paint(INTRO[0], BOLD))
+        for text in INTRO[1:]:
+            self._say(text)
+
+    def scene(self, title: str, shows: str) -> None:
         self._close()
         if self._scenes and self._pause:
             sleep(self._pause)
         self._say("")
-        self._say(f"{len(self._scenes) + 1}/{SCENES}  {title}")
-        self.line(about)
-        self._title = title
+        self._say(self.paint(f"{len(self._scenes) + 1}/{SCENES}  {title}", BOLD))
+        self._title, self._shows = title, shows
 
-    def line(self, text: str) -> None:
-        self._say(f"     {text}")
+    def fact(self, label: str, text: str) -> None:
+        self._say(f"     {label:<8}{text}")
+
+    def detail(self, text: str) -> None:
+        if self._full:
+            self._details.append(text)
 
     def record(self, name: str, got: object, want: object) -> None:
-        self._steps.append(step := Step(name, str(got), str(want)))
-        self.line(f"{'ok  ' if step.ok else 'FAIL'} {name}: {step.got}")
+        self._check(name, str(got), Step(name, str(got), str(want)))
 
     def command(
         self, name: str, words: list[str], extra: list[str], want_code: int, want_text: str
     ) -> None:
-        self.line(f"$ grudgekeep {' '.join(words)}")
+        shown = f"$ grudgekeep {' '.join(words)}"
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             code = self._cli([*words, *extra])
-        for text in out.getvalue().splitlines():
-            self.line(f"  {text}")
         seen = "" if want_text in out.getvalue() else f", no {want_text!r}"
-        self.record(name, f"exit {code}{seen}", f"exit {want_code}")
+        self.detail(shown)
+        for text in out.getvalue().splitlines():
+            self.detail(f"  {text}")
+        self.detail(f"exit {code}")
+        self._check(shown, name, Step(name, f"exit {code}{seen}", f"exit {want_code}"))
 
     def finish(self) -> list[Scene]:
         self._close()
         return self._scenes
 
+    def _check(self, label: str, value: str, step: Step) -> None:
+        self._steps.append(step)
+        mark = self.paint("✓", GREEN) if step.ok else self.paint("✗", RED)
+        line = f"     {mark} {label:<36}  {value}"
+        if not step.ok:
+            shown = "" if value == step.got else f"got {step.got}, "
+            line += f"  ({shown}want {step.want})"
+        self._say(line)
+
     def _close(self) -> None:
-        if self._title is not None:
-            self._scenes.append(Scene(self._title, tuple(self._steps)))
-            self._title, self._steps = None, []
+        if self._title is None:
+            return
+        self._say(self.paint(f"     shows   {self._shows}", CYAN))
+        for text in self._details:
+            self._say(self.paint(f"     ┆ {text}", DIM))
+        self._scenes.append(Scene(self._title, self._shows, tuple(self._steps)))
+        self._title, self._steps, self._details = None, [], []
 
 
 def _connect(
@@ -156,6 +194,8 @@ def run_demo(
     otlp_endpoint: str | None = None,
     jaeger_url: str | None = None,
     pause: float = 0.0,
+    full: bool = False,
+    color: bool = False,
 ) -> list[Scene]:
     run = time.strftime("demo-%Y%m%d-%H%M%S")
     work_dir = Path(work_dir).resolve() / run
@@ -168,15 +208,22 @@ def run_demo(
     use_jaeger = asked and jaeger_reachable(jaeger_url)
     tracer, provider = make_tracer(spans, otlp_endpoint if use_jaeger else None)
     key = load_or_create_key(work_dir.parent / "minimize.key")
-    story = _Story(say, pause, cli)
+    story = _Story(say, pause, cli, full, color)
+    story.intro()
 
     try:
         with Daemon(build, work_dir / "q3", quarter="2026q3") as q3:
             check, store = _connect(build, q3, tracer, key)
             story.scene(
                 "An agent bills two codes that are not allowed together",
-                f"MedVerify checks the claim on the 2026 Q3 rules (daemon on port {q3.port}).",
+                "MedVerify catches the mistake",
             )
+            story.fact(
+                "claim",
+                f"{' + '.join(PTP_PAIR)} on {CLAIM_DATE}, Q3 rules; "
+                f"the fix bills {PTP_PAIR[0]} only",
+            )
+            story.detail(f"daemon on port {q3.port}")
             buggy, _ = check(CheckRequest.ncci(run, "buggy", buggy_agent()))
             story.record(
                 "buggy agent",
@@ -188,11 +235,14 @@ def run_demo(
 
             story.scene(
                 "MedVerify signs every verdict",
-                "Each check leaves a signed receipt. One changed byte breaks it.",
+                "every verdict is signed; a changed receipt is caught",
             )
             receipts = [store.path(r.receipt_sha256) for r in (buggy, fixed)]
+            verified = sum(map(store.verifier.verify, receipts))
             story.record(
-                "receipts verified", sum(map(store.verifier.verify, receipts)), len(receipts)
+                "receipts verified",
+                f"{verified} of {len(receipts)}",
+                f"{len(receipts)} of {len(receipts)}",
             )
             tampered = _tampered_copy(receipts[0], work_dir / "tampered.cose")
             story.record(
@@ -203,44 +253,43 @@ def run_demo(
 
             story.scene(
                 "The failure becomes a safe test",
-                "Patient, provider and claim ids become fake ones. The verdict stays the same.",
+                "the failure is now a test with fake ids",
             )
             bundle = None
             how = f"jaeger not reachable at {jaeger_url}" if asked else "jaeger not used"
             if use_jaeger:
                 bundle, how = _from_trace(JaegerSource(jaeger_url), spans, provider, check)
             if bundle is None:
-                use_jaeger = False
                 bundle = capture(check, buggy_agent(), buggy, key, LABEL, run)
                 how = f"capture ({how})"
             saved = save(bundle, bundles)
-            story.line(f"test source: {how}")
+            story.fact("source", how)
             story.record(
                 "test saved",
                 f"{bundle.observed.verdict} {','.join(bundle.observed.finding_codes)}",
                 "fail ptp_modifier_prohibited",
             )
-            story.line(f"saved {saved.name}, not promoted yet")
+            story.detail(f"saved {saved.name}, not promoted yet")
 
             story.scene(
                 "A person approves it",
-                "A saved test is never replayed until a person promotes it.",
+                "nothing is replayed without a person's OK",
             )
             story.command(
-                "listed, not promoted", ["list"], folder_args, 0, f"{bundle.id}  not promoted"
+                "listed as not promoted", ["list"], folder_args, 0, f"{bundle.id}  not promoted"
             )
             story.command(
-                "replay refused before approval", ["replay"], replay_args, 1, "no promoted tests"
+                "refused: nothing promoted", ["replay"], replay_args, 1, "no promoted tests"
             )
             story.command(
                 "promoted", ["promote", bundle.id[:6]], folder_args, 0, f"promoted {bundle.id}"
             )
-            story.command("listed, promoted", ["list"], folder_args, 0, f"{bundle.id}  promoted")
+            story.command("listed as promoted", ["list"], folder_args, 0, f"{bundle.id}  promoted")
             bundle = find(bundles, bundle.id)
 
-            story.scene("The test still holds", "Same input, same rules, same verdict.")
+            story.scene("The test still holds", "same input, same rules, same verdict")
             story.command(
-                "replay on 2026q3",
+                "pass on 2026q3",
                 ["replay"],
                 replay_args,
                 0,
@@ -249,10 +298,10 @@ def run_demo(
 
             story.scene(
                 "The rules change",
-                "On 2026 Q4 rules the test is flagged stale, not blamed on the agent.",
+                "a rule change flags the test, not the agent",
             )
             story.command(
-                "replay on 2026q4",
+                "stale fixture on 2026q4",
                 ["replay", "--quarter", "2026q4"],
                 replay_args,
                 1,
@@ -268,7 +317,7 @@ def run_demo(
 
             story.scene(
                 "A fix is checked against the saved test",
-                "Code only for now (retest): the buggy agent is caught, the fixed one passes.",
+                "a fix is checked against the saved test (in code for now)",
             )
             story.record(
                 "buggy agent vs test",
@@ -284,11 +333,13 @@ def run_demo(
         provider.shutdown()
 
     scenes = story.finish()
-    recorded = read_spans(spans)
     say("")
-    say(f"{len(recorded)} spans in {_short(spans)}")
-    if use_jaeger:
-        say(f"buggy check trace id: {recorded[0]['trace_id']}")
+    say(story.paint("What this showed", BOLD))
+    for scene in scenes:
+        mark = story.paint("✓", GREEN) if scene.ok else story.paint("✗", RED)
+        say(f"  {mark} {scene.shows}")
+    if full:
+        say(story.paint(f"     ┆ {len(read_spans(spans))} spans in {_short(spans)}", DIM))
     say(f"files in {_short(work_dir)}")
     checks = [step for scene in scenes for step in scene.steps]
     say(

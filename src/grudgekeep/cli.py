@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
 import time
 from dataclasses import replace
@@ -74,6 +75,7 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument(
         "--pause", type=_seconds, default=0.0, help="seconds to wait between scenes, for recording"
     )
+    demo.add_argument("--full", action="store_true", help="also show each scene's details")
 
     imp = add("import", "turn a trace in Jaeger into a saved test", checkout=True)
     imp.add_argument("trace_id")
@@ -130,10 +132,23 @@ def _doctor(args: argparse.Namespace) -> int:
     return 2 if blockers(checks) else 0
 
 
+def _wants_color() -> bool:
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
 def _demo(build: MedverifyBuild, args: argparse.Namespace) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     jaeger, otlp = (None, None) if args.no_jaeger else (args.jaeger, args.otlp_endpoint)
     scenes = run_demo(
-        build, args.work_dir, main, otlp_endpoint=otlp, jaeger_url=jaeger, pause=args.pause
+        build,
+        args.work_dir,
+        main,
+        otlp_endpoint=otlp,
+        jaeger_url=jaeger,
+        pause=args.pause,
+        full=args.full,
+        color=_wants_color(),
     )
     return 0 if all(s.ok for s in scenes) else 1
 
