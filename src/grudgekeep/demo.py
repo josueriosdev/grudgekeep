@@ -13,12 +13,12 @@ from grudgekeep.agents import CLAIM_DATE, PTP_PAIR, buggy_agent, fixed_agent
 from grudgekeep.core.daemon import Daemon, MedverifyBuild
 from grudgekeep.core.receipts import ReceiptStore
 from grudgekeep.core.session import connect
-from grudgekeep.core.types import CheckRequest
+from grudgekeep.core.types import CheckRequest, Claim
 from grudgekeep.freshness.outcomes import Outcome, assess
 from grudgekeep.incidents.minimize import load_or_create_key
 from grudgekeep.preflight import jaeger_reachable
 from grudgekeep.replay.bundle import Bundle, Check, capture, save
-from grudgekeep.replay.importer import build_bundle, load_incident
+from grudgekeep.replay.importer import FAKE_ID, build_bundle, load_incident
 from grudgekeep.replay.library import find
 from grudgekeep.replay.runner import retest
 from grudgekeep.telemetry.exporter import make_tracer, read_spans, traced_check
@@ -135,7 +135,10 @@ class _Story:
     def _close(self) -> None:
         if self._title is None:
             return
-        self._say(self.paint(f"     shows   {self._shows}", CYAN))
+        if all(step.ok for step in self._steps):
+            self._say(self.paint(f"     shows   {self._shows}", CYAN))
+        else:
+            self._say(self.paint(f"     shows   not shown: {self._shows}", DIM))
         for text in self._details:
             self._say(self.paint(f"     ┆ {text}", DIM))
         self._scenes.append(Scene(self._title, self._shows, tuple(self._steps)))
@@ -154,6 +157,24 @@ def _short(path: Path) -> Path:
         return path.relative_to(Path.cwd())
     except ValueError:
         return path
+
+
+def _ids(claims: tuple[Claim, ...]) -> list[tuple[str, str]]:
+    return [("claim", claim.name) for claim in claims] + [
+        (kind, getattr(line, kind))
+        for claim in claims
+        for line in claim.lines
+        for kind in ("beneficiary", "billing_provider")
+    ]
+
+
+def _fake_ids(saved: Path, recorded: tuple[Claim, ...], original: tuple[Claim, ...]) -> str:
+    real = sorted({value for kind, value in _ids(recorded) if not FAKE_ID[kind].fullmatch(value)})
+    if real:
+        return f"not fake: {', '.join(real)}"
+    text = saved.read_text()
+    kept = sorted({value for _, value in _ids(original) if value in text})
+    return f"original ids kept: {', '.join(kept)}" if kept else "fake, no originals left"
 
 
 def _tampered_copy(source: Path, target: Path) -> Path:
@@ -268,6 +289,11 @@ def run_demo(
                 "test saved",
                 f"{bundle.observed.verdict} {','.join(bundle.observed.finding_codes)}",
                 "fail ptp_modifier_prohibited",
+            )
+            story.record(
+                "ids are fake",
+                _fake_ids(saved, bundle.recorded, buggy_agent()),
+                "fake, no originals left",
             )
             story.detail(f"saved {saved.name}, not promoted yet")
 

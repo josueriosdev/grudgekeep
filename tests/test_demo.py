@@ -13,11 +13,13 @@ from grudgekeep import demo
 from grudgekeep.agents import buggy_agent
 from grudgekeep.cli import _wants_color, main
 from grudgekeep.demo import run_demo
+from grudgekeep.incidents.minimize import minimize_claims
+from grudgekeep.replay import bundle as bundle_module
 
 SCENE_STEPS = [
     ["buggy agent", "fixed agent"],
     ["receipts verified", "tampered receipt"],
-    ["test saved"],
+    ["test saved", "ids are fake"],
     ["listed as not promoted", "refused: nothing promoted", "promoted", "listed as promoted"],
     ["pass on 2026q3"],
     ["stale fixture on 2026q4", "fixed agent on 2026q4"],
@@ -101,7 +103,7 @@ def test_the_demo_tells_seven_scenes_in_order(story):
 def test_every_scene_behaves_as_expected(story):
     scenes, lines, _, _ = story
     _assert_all_ok(scenes)
-    assert lines[-1] == "7/7 scenes as expected (14/14 checks)"
+    assert lines[-1] == "7/7 scenes as expected (15/15 checks)"
 
 
 def test_the_demo_says_what_it_tests(story):
@@ -176,7 +178,7 @@ def test_full_shows_details_under_each_scene(full_story):
 def test_colour_marks_checks(full_story):
     _, lines = full_story
     assert all("\033[32m✓" in line for line in lines if "✓" in line)
-    assert _plain(lines[-1]) == "7/7 scenes as expected (14/14 checks)"
+    assert _plain(lines[-1]) == "7/7 scenes as expected (15/15 checks)"
 
 
 def test_paths_are_shown_relative_to_the_current_folder(story, work_root):
@@ -209,8 +211,36 @@ def test_the_demo_command_passes_its_settings_and_exits_1_on_a_wrong_result(
     assert any(line.startswith("✗ fixed agent vs test ") for line in out)
     recap = out[out.index("What this showed") + 1 :][:7]
     assert [line[0] for line in recap] == ["✗", "✓", "✓", "✓", "✓", "✓", "✗"]
-    assert out[-1] == "5/7 scenes as expected (12/14 checks)"
+    assert "shows   not shown: MedVerify catches the mistake" in out
+    assert "shows   every verdict is signed; a changed receipt is caught" in out
+    assert out[-1] == "5/7 scenes as expected (13/15 checks)"
     assert slept == [0.01] * 6
+
+
+def test_the_demo_checks_the_saved_test_has_only_fake_ids(story):
+    _, lines, _, _ = story
+    [line] = [line for line in _stripped(lines) if line.startswith("✓ ids are fake")]
+    assert line.endswith("fake, no originals left")
+
+
+def test_an_original_id_left_anywhere_in_the_file_fails_the_fake_id_check(tmp_path):
+    original = buggy_agent()
+    safe = minimize_claims(b"k" * 32, original)
+    saved = tmp_path / "test.json"
+    saved.write_text('{"label": "synthetic-provider"}')
+    assert demo._fake_ids(saved, safe, original) == "original ids kept: synthetic-provider"
+    saved.write_text("{}")
+    assert demo._fake_ids(saved, safe, original) == "fake, no originals left"
+
+
+def test_a_saved_test_with_real_ids_fails_the_fake_id_check(build, work_root, monkeypatch):
+    monkeypatch.setattr(bundle_module, "minimize_claims", lambda key, claims: claims)
+    lines: list[str] = []
+    scenes = run_demo(build, work_root / "real-ids", main, say=lines.append)
+    assert [step.name for s in scenes for step in s.steps if not step.ok] == ["ids are fake"]
+    [failed] = [line for line in _stripped(lines) if line.startswith("✗ ids are fake")]
+    assert "not fake: buggy, synthetic-beneficiary, synthetic-provider" in failed
+    assert "shows   not shown: the failure is now a test with fake ids" in _stripped(lines)
 
 
 def test_a_cli_step_fails_when_its_output_does_not_say_it(build, work_root):
@@ -300,7 +330,7 @@ def test_the_demo_imports_from_the_trace_when_jaeger_is_up(build, jaeger, work_r
     )
     _assert_all_ok(scenes)
     assert re.fullmatch(r"jaeger trace [0-9a-f]{32}", _fact(lines, "source"))
-    assert lines[-1] == "7/7 scenes as expected (14/14 checks)"
+    assert lines[-1] == "7/7 scenes as expected (15/15 checks)"
 
 
 def test_the_demo_falls_back_when_the_trace_never_arrives(build, jaeger, work_root, monkeypatch):
