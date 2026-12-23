@@ -68,7 +68,12 @@ def _parser() -> argparse.ArgumentParser:
     demo = add(
         "demo", "run the whole loop against a local MedVerify daemon", checkout=True, bundles=False
     )
-    demo.add_argument("--work-dir", type=Path, default=Path(".grudgekeep") / "demo")
+    demo.add_argument(
+        "--work-dir",
+        type=Path,
+        default=Path(".grudgekeep") / "demo",
+        help="scratch folder for each demo run",
+    )
     demo.add_argument("--jaeger", default=JAEGER_URL, help="Jaeger query URL, used if reachable")
     demo.add_argument("--otlp-endpoint", default=OTLP_URL, help="where spans go when Jaeger is up")
     demo.add_argument("--no-jaeger", action="store_true", help="do not look for Jaeger")
@@ -83,7 +88,12 @@ def _parser() -> argparse.ArgumentParser:
         "--jaeger", required=True, help="Jaeger query URL, e.g. http://localhost:16686"
     )
     imp.add_argument("--label", default="imported")
-    imp.add_argument("--work-dir", type=Path, default=Path(".grudgekeep") / "import")
+    imp.add_argument(
+        "--work-dir",
+        type=Path,
+        default=Path(".grudgekeep") / "import",
+        help="scratch folder for the daemon",
+    )
 
     doctor = add(
         "doctor", "check that everything the demo needs is in place", checkout=True, bundles=False
@@ -98,7 +108,12 @@ def _parser() -> argparse.ArgumentParser:
     replay = add("replay", "check that saved tests still hold on a live daemon", checkout=True)
     replay.add_argument("test_id", nargs="?", help="one test id; default is every promoted test")
     replay.add_argument("--quarter", help=f"rules to replay on, one of {', '.join(QUARTERS)}")
-    replay.add_argument("--work-dir", type=Path, default=Path(".grudgekeep") / "replay")
+    replay.add_argument(
+        "--work-dir",
+        type=Path,
+        default=Path(".grudgekeep") / "replay",
+        help="scratch folder for the daemon",
+    )
     return parser
 
 
